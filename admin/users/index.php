@@ -24,6 +24,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     } elseif ($_POST['action'] === 'delete') {
         $pdo->prepare("UPDATE users SET status='inactive' WHERE id=?")->execute([$userId]);
         setFlash('success', 'Utilisateur désactivé.');
+    } elseif ($_POST['action'] === 'delete_permanent' && isAdmin()) {
+        $target = $pdo->prepare('SELECT id, email, role FROM users WHERE id=?');
+        $target->execute([$userId]);
+        $target = $target->fetch();
+        $typedEmail = mb_strtolower(trim($_POST['confirm_email'] ?? ''));
+        if (!$target) {
+            setFlash('error', 'Utilisateur introuvable.');
+        } elseif ($userId === (int)$_SESSION['user_id']) {
+            setFlash('error', 'Vous ne pouvez pas supprimer votre propre compte.');
+        } elseif ($typedEmail !== mb_strtolower(trim($target['email']))) {
+            setFlash('error', 'Email de confirmation incorrect : aucun compte n\'a été supprimé.');
+        } else {
+            try {
+                $pdo->beginTransaction();
+                // Données personnelles non couvertes par une suppression en cascade
+                // (created_by en RESTRICT, ou table sans clé étrangère)
+                foreach (['kanban_boards' => 'student_id', 'agenda_entries' => 'student_id', 'module_progress' => 'user_id'] as $table => $column) {
+                    try {
+                        $pdo->prepare("DELETE FROM `$table` WHERE `$column`=?")->execute([$userId]);
+                    } catch (PDOException $e) {
+                        if ($e->getCode() !== '42S02') throw $e; // table absente : rien à supprimer
+                    }
+                }
+                $pdo->prepare('DELETE FROM users WHERE id=?')->execute([$userId]);
+                $pdo->commit();
+                auditLog('user_deleted', 'user', $userId, ['role' => $target['role']]);
+                setFlash('success', 'Utilisateur supprimé définitivement.');
+            } catch (PDOException $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                if ($e->getCode() === '23000') {
+                    setFlash('error', 'Suppression impossible : cet utilisateur a créé des contenus (formations, quiz, évaluations, agenda...). Désactivez plutôt son compte.');
+                } else {
+                    error_log('delete_permanent: ' . $e->getMessage());
+                    setFlash('error', 'La suppression a échoué. Aucune donnée n\'a été supprimée.');
+                }
+            }
+        }
     } elseif ($_POST['action'] === 'change_role' && isAdmin()) {
         $newRole = $_POST['role'] ?? 'student';
         if (in_array($newRole, ['admin','pedagogy','teacher','student'])) {
@@ -296,7 +333,14 @@ renderTopbar($pageTitle, [
                       <?= csrfField() ?>
                       <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
                       <input type="hidden" name="action" value="delete">
-                      <button class="dropdown-item" type="submit" style="width:100%;border:none;cursor:pointer;background:none;text-align:left;color:var(--danger)"><i class="fas fa-trash"></i> Désactiver</button>
+                      <button class="dropdown-item" type="submit" style="width:100%;border:none;cursor:pointer;background:none;text-align:left;color:var(--danger)"><i class="fas fa-user-slash"></i> Désactiver</button>
+                    </form>
+                    <form method="POST" data-email="<?= e($u['email']) ?>" onsubmit="return confirmPermanentDelete(this)">
+                      <?= csrfField() ?>
+                      <input type="hidden" name="user_id" value="<?= $u['id'] ?>">
+                      <input type="hidden" name="action" value="delete_permanent">
+                      <input type="hidden" name="confirm_email" value="">
+                      <button class="dropdown-item" type="submit" style="width:100%;border:none;cursor:pointer;background:none;text-align:left;color:var(--danger)"><i class="fas fa-trash"></i> Supprimer définitivement</button>
                     </form>
                     <?php endif; ?>
                   </div>
@@ -438,6 +482,22 @@ function openTutorModal(studentId, studentName, currentTutorId, currentTutorName
 document.getElementById('modal-tutor').addEventListener('click', function(e) {
   if (e.target === this) this.style.display = 'none';
 });
+</script>
+<?php endif; ?>
+<?php if (isAdmin()): ?>
+<script>
+function confirmPermanentDelete(form) {
+  const email = form.dataset.email;
+  if (!confirm('Supprimer définitivement ' + email + ' ?\n\nSes notes, présences, progression et messages seront effacés. Cette action est irréversible.')) return false;
+  const typed = prompt('Pour confirmer, saisissez l\'email du compte :\n' + email);
+  if (typed === null) return false;
+  if (typed.trim().toLowerCase() !== email.trim().toLowerCase()) {
+    alert('L\'email ne correspond pas. Le compte n\'a pas été supprimé.');
+    return false;
+  }
+  form.elements['confirm_email'].value = typed.trim();
+  return true;
+}
 </script>
 <?php endif; ?>
 <?php renderFooter(); ?>
