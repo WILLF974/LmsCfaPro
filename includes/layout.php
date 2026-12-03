@@ -30,10 +30,12 @@ function renderSidebar(string $role): void {
     $user = currentUser();
     $unreadNotif = 0;
     if ($user) {
-        $pdo = getDB();
-        $stmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL');
-        $stmt->execute([$user['id']]);
-        $unreadNotif = (int)$stmt->fetchColumn();
+        try {
+            $pdo = getDB();
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL');
+            $stmt->execute([$user['id']]);
+            $unreadNotif = (int)$stmt->fetchColumn();
+        } catch (\Throwable $_e) {}
     }
     $avatarUrl = $user ? getAvatarUrl($user['avatar'] ?? null, $user['first_name'], $user['last_name']) : '';
     $initials  = $user ? getAvatarInitials($user['first_name'], $user['last_name']) : '?';
@@ -105,6 +107,9 @@ function renderSidebar(string $role): void {
     </a>
     <a href="<?= url('pedagogy/cohorts/index.php') ?>" class="nav-link <?= currentUrlContains('/pedagogy/cohorts') ? 'active' : '' ?>">
       <i class="fas fa-layer-group"></i> Cohortes
+    </a>
+    <a href="<?= url('pedagogy/planning/index.php') ?>" class="nav-link <?= currentUrlContains('/pedagogy/planning') ? 'active' : '' ?>">
+      <i class="fas fa-project-diagram"></i> Planning
     </a>
     <a href="<?= url('admin/reports/index.php') ?>" class="nav-link">
       <i class="fas fa-chart-bar"></i> Rapports
@@ -218,13 +223,15 @@ function renderTopbar(string $title, array $breadcrumb = []): void {
     $unreadNotif = 0;
     $notifications = [];
     if ($user) {
-        $pdo = getDB();
-        $stmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL');
-        $stmt->execute([$user['id']]);
-        $unreadNotif = (int)$stmt->fetchColumn();
-        $stmt = $pdo->prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 8');
-        $stmt->execute([$user['id']]);
-        $notifications = $stmt->fetchAll();
+        try {
+            $pdo = getDB();
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL');
+            $stmt->execute([$user['id']]);
+            $unreadNotif = (int)$stmt->fetchColumn();
+            $stmt = $pdo->prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 8');
+            $stmt->execute([$user['id']]);
+            $notifications = $stmt->fetchAll();
+        } catch (\Throwable $_e) {}
     }
     $initials = $user ? getAvatarInitials($user['first_name'], $user['last_name']) : '?';
     $color = $user ? getAvatarColor($user['first_name'] . $user['last_name']) : '#6366f1';

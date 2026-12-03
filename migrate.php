@@ -210,6 +210,26 @@ $migrations = [
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ",
 
+    '020_create_sequence_plans' => "
+        CREATE TABLE IF NOT EXISTS `sequence_plans` (
+          `id`            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+          `cohort_id`     INT UNSIGNED NOT NULL,
+          `sequence_id`   INT UNSIGNED NOT NULL,
+          `planned_start` DATE NOT NULL,
+          `planned_end`   DATE NOT NULL,
+          `planned_hours` FLOAT DEFAULT NULL,
+          `notes`         TEXT DEFAULT NULL,
+          `created_by`    INT UNSIGNED DEFAULT NULL,
+          `created_at`    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          `updated_at`    DATETIME DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+          FOREIGN KEY (`cohort_id`)   REFERENCES `cohorts`(`id`)   ON DELETE CASCADE,
+          FOREIGN KEY (`sequence_id`) REFERENCES `sequences`(`id`) ON DELETE CASCADE,
+          FOREIGN KEY (`created_by`)  REFERENCES `users`(`id`)     ON DELETE SET NULL,
+          UNIQUE KEY `unique_plan` (`cohort_id`,`sequence_id`),
+          INDEX `idx_dates` (`planned_start`,`planned_end`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ",
+
     '019_add_scenario_path_seq' => "ALTER TABLE sequences ADD COLUMN IF NOT EXISTS scenario_path VARCHAR(500) DEFAULT NULL",
 
     '016_add_is_published_seq' => "ALTER TABLE sequences ADD COLUMN IF NOT EXISTS is_published TINYINT(1) NOT NULL DEFAULT 1",
