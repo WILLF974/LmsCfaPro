@@ -46,9 +46,12 @@ function requireLogin(): void {
         setFlash('error', 'Veuillez vous connecter pour accéder à cette page.');
         redirect(BASE_URL . '/index.php?redirect=' . urlencode($_SERVER['REQUEST_URI']));
     }
-    // Mettre à jour last_activity
-    $pdo = getDB();
-    $pdo->prepare('UPDATE users SET last_activity = NOW() WHERE id = ?')->execute([$_SESSION['user_id']]);
+    try {
+        $pdo = getDB();
+        $pdo->prepare('UPDATE users SET last_activity = NOW() WHERE id = ?')->execute([$_SESSION['user_id']]);
+    } catch (\Throwable $_e) {
+        // Non-fatal : l'update last_activity ne doit pas bloquer la navigation
+    }
 }
 
 function requireRole(string ...$roles): void {

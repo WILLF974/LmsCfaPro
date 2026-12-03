@@ -335,70 +335,86 @@ function hasContentAccess(int $userId, array $scope): bool {
  * Audit log
  */
 function auditLog(string $action, string $entityType = '', int $entityId = 0, array $oldValues = [], array $newValues = []): void {
-    $pdo = getDB();
-    $userId = $_SESSION['user_id'] ?? null;
-    $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
-    $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 500);
-    $stmt = $pdo->prepare('INSERT INTO audit_log (user_id, action, entity_type, entity_id, old_values, new_values, ip_address, user_agent) VALUES (?,?,?,?,?,?,?,?)');
-    $stmt->execute([$userId, $action, $entityType ?: null, $entityId ?: null,
-        $oldValues ? json_encode($oldValues) : null,
-        $newValues ? json_encode($newValues) : null,
-        $ip, $ua]);
+    try {
+        $pdo = getDB();
+        $userId = $_SESSION['user_id'] ?? null;
+        $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
+        $ua = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 500);
+        $stmt = $pdo->prepare('INSERT INTO audit_log (user_id, action, entity_type, entity_id, old_values, new_values, ip_address, user_agent) VALUES (?,?,?,?,?,?,?,?)');
+        $stmt->execute([$userId, $action, $entityType ?: null, $entityId ?: null,
+            $oldValues ? json_encode($oldValues) : null,
+            $newValues ? json_encode($newValues) : null,
+            $ip, $ua]);
+    } catch (\Throwable $_e) {
+        // Non bloquant
+    }
 }
 
 /**
  * XP & Gamification
  */
 function addXP(int $userId, int $amount, string $reason, string $refType = '', int $refId = 0): void {
-    $pdo = getDB();
-    $pdo->prepare('UPDATE users SET xp_points = xp_points + ?, level = GREATEST(1, FLOOR((xp_points + ?) / ? ) + 1) WHERE id = ?')
-        ->execute([$amount, $amount, XP_PER_LEVEL, $userId]);
-    $pdo->prepare('INSERT INTO xp_transactions (user_id, amount, reason, reference_type, reference_id) VALUES (?,?,?,?,?)')
-        ->execute([$userId, $amount, $reason, $refType ?: null, $refId ?: null]);
-    checkBadges($userId);
+    try {
+        $pdo = getDB();
+        $pdo->prepare('UPDATE users SET xp_points = xp_points + ?, level = GREATEST(1, FLOOR((xp_points + ?) / ? ) + 1) WHERE id = ?')
+            ->execute([$amount, $amount, XP_PER_LEVEL, $userId]);
+        $pdo->prepare('INSERT INTO xp_transactions (user_id, amount, reason, reference_type, reference_id) VALUES (?,?,?,?,?)')
+            ->execute([$userId, $amount, $reason, $refType ?: null, $refId ?: null]);
+        checkBadges($userId);
+    } catch (\Throwable $_e) {
+        // Non bloquant
+    }
 }
 
 function checkBadges(int $userId): void {
-    $pdo = getDB();
-    $user = $pdo->prepare('SELECT * FROM users WHERE id = ?');
-    $user->execute([$userId]);
-    $userData = $user->fetch();
-    if (!$userData) return;
+    try {
+        $pdo = getDB();
+        $user = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+        $user->execute([$userId]);
+        $userData = $user->fetch();
+        if (!$userData) return;
 
-    $earnedBadges = $pdo->prepare('SELECT badge_id FROM user_badges WHERE user_id = ?');
-    $earnedBadges->execute([$userId]);
-    $earned = array_column($earnedBadges->fetchAll(), 'badge_id');
+        $earnedBadges = $pdo->prepare('SELECT badge_id FROM user_badges WHERE user_id = ?');
+        $earnedBadges->execute([$userId]);
+        $earned = array_column($earnedBadges->fetchAll(), 'badge_id');
 
-    $allBadges = $pdo->query('SELECT * FROM badges WHERE is_active = 1')->fetchAll();
+        $allBadges = $pdo->query('SELECT * FROM badges WHERE is_active = 1')->fetchAll();
 
-    foreach ($allBadges as $badge) {
-        if (in_array($badge['id'], $earned)) continue;
+        foreach ($allBadges as $badge) {
+            if (in_array($badge['id'], $earned)) continue;
 
-        $met = false;
-        switch ($badge['criteria_type']) {
-            case 'lessons_completed':
-                $count = $pdo->prepare('SELECT COUNT(*) FROM lesson_progress WHERE user_id = ? AND status = "completed"');
-                $count->execute([$userId]);
-                $met = $count->fetchColumn() >= $badge['criteria_value'];
-                break;
-            case 'streak_days':
-                $met = ($userData['streak_days'] ?? 0) >= $badge['criteria_value'];
-                break;
-            case 'xp_earned':
-                $met = ($userData['xp_points'] ?? 0) >= $badge['criteria_value'];
-                break;
-            case 'formations_completed':
-                $count = $pdo->prepare('SELECT COUNT(*) FROM enrollments WHERE user_id = ? AND status = "completed"');
-                $count->execute([$userId]);
-                $met = $count->fetchColumn() >= $badge['criteria_value'];
-                break;
+            try {
+                $met = false;
+                switch ($badge['criteria_type']) {
+                    case 'lessons_completed':
+                        $count = $pdo->prepare('SELECT COUNT(*) FROM lesson_progress WHERE user_id = ? AND status = "completed"');
+                        $count->execute([$userId]);
+                        $met = $count->fetchColumn() >= $badge['criteria_value'];
+                        break;
+                    case 'streak_days':
+                        $met = ($userData['streak_days'] ?? 0) >= $badge['criteria_value'];
+                        break;
+                    case 'xp_earned':
+                        $met = ($userData['xp_points'] ?? 0) >= $badge['criteria_value'];
+                        break;
+                    case 'formations_completed':
+                        $count = $pdo->prepare('SELECT COUNT(*) FROM enrollments WHERE user_id = ? AND status = "completed"');
+                        $count->execute([$userId]);
+                        $met = $count->fetchColumn() >= $badge['criteria_value'];
+                        break;
+                }
+
+                if ($met) {
+                    $pdo->prepare('INSERT IGNORE INTO user_badges (user_id, badge_id) VALUES (?,?)')->execute([$userId, $badge['id']]);
+                    createNotification($userId, 'Badge obtenu : ' . $badge['name'], $badge['description'], 'badge');
+                    addXP($userId, $badge['xp_reward'], 'Badge obtenu: ' . $badge['name'], 'badge', $badge['id']);
+                }
+            } catch (\Throwable $_e) {
+                // Critère de badge inaccessible (table manquante) — non bloquant
+            }
         }
-
-        if ($met) {
-            $pdo->prepare('INSERT IGNORE INTO user_badges (user_id, badge_id) VALUES (?,?)')->execute([$userId, $badge['id']]);
-            createNotification($userId, 'Badge obtenu : ' . $badge['name'], $badge['description'], 'badge');
-            addXP($userId, $badge['xp_reward'], 'Badge obtenu: ' . $badge['name'], 'badge', $badge['id']);
-        }
+    } catch (\Throwable $_e) {
+        // checkBadges non bloquant
     }
 }
 

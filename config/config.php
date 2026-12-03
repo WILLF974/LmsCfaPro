@@ -68,6 +68,46 @@ if (DEBUG) {
     error_reporting(0);
 }
 
+// Filet de sécurité global : toute exception non catchée est loguée et renvoie une page d'erreur
+// plutôt qu'une page blanche silencieuse.
+set_exception_handler(function(Throwable $e) {
+    error_log('[LMS] Uncaught exception: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+    if (!headers_sent()) {
+        http_response_code(500);
+        echo '<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Erreur serveur</title>'
+           . '<style>body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}'
+           . '.box{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:40px;max-width:480px;text-align:center}'
+           . 'h1{color:#f87171;margin-bottom:8px}p{color:#94a3b8;margin-bottom:24px}'
+           . 'a{display:inline-block;background:#6366f1;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none}'
+           . '</style></head><body><div class="box">'
+           . '<h1>Une erreur est survenue</h1>'
+           . '<p>La page n\'a pas pu se charger. Veuillez réessayer ou contacter l\'administrateur.</p>'
+           . '<a href="javascript:history.back()">← Retour</a>'
+           . '</div></body></html>';
+    }
+    exit;
+});
+register_shutdown_function(function() {
+    $e = error_get_last();
+    if ($e && in_array($e['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        error_log('[LMS] Fatal error: ' . $e['message'] . ' in ' . $e['file'] . ':' . $e['line']);
+        if (!headers_sent()) {
+            http_response_code(500);
+            echo '<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"><title>Erreur serveur</title>'
+               . '<style>body{font-family:sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}'
+               . '.box{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:40px;max-width:480px;text-align:center}'
+               . 'h1{color:#f87171;margin-bottom:8px}p{color:#94a3b8;margin-bottom:24px}'
+               . 'a{display:inline-block;background:#6366f1;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none}'
+               . '</style></head><body><div class="box">'
+               . '<h1>Une erreur est survenue</h1>'
+               . '<p>La page n\'a pas pu se charger. Veuillez réessayer ou contacter l\'administrateur.</p>'
+               . '<a href="javascript:history.back()">← Retour</a>'
+               . '</div></body></html>';
+        }
+        exit;
+    }
+});
+
 // Timezone (défaut bootstrap ; écrasé par le réglage admin après chargement de la DB)
 date_default_timezone_set('Europe/Paris');
 
