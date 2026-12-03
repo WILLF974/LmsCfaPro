@@ -16,6 +16,7 @@ $formationId = (int)($_GET['formation_id']  ?? 0);
 $moduleId    = (int)($_GET['module_id']     ?? 0);
 $atId        = (int)($_GET['at_id']         ?? 0);
 $compId      = (int)($_GET['competency_id'] ?? 0);
+$seqId       = (int)($_GET['seq_id']        ?? 0);
 $page        = max(1, (int)($_GET['page']   ?? 1));
 
 // ── Filtres spécifiques ───────────────────────────────────────────────────────
@@ -25,6 +26,7 @@ $fileType     = $_GET['file_type']            ?? '';   // section études de cas
 $subStatus    = $_GET['sub_status']           ?? '';   // section études de cas (submitted|graded)
 $ownerOnly    = !isAdmin() && !isPedagogy();
 $myQuizzes    = [];
+$filterSeqs   = [];
 
 // ════════════════════════════════════════════════════════════════════════════
 // SECTION QUIZ
@@ -39,11 +41,12 @@ if ($section === 'quiz') {
     if ($reviewStatus === 'pending') { $where[] = "qa.review_status = 'pending'"; }
     elseif ($reviewStatus === 'graded') { $where[] = "qa.review_status = 'graded'"; }
     elseif ($reviewStatus === 'submitted') { $where[] = "qa.submitted_for_review = 1"; }
-    if ($rncpId)        { $where[] = 'f.rncp_title_id = ?';       $params[] = $rncpId; }
+    if ($rncpId)        { $where[] = 'q.activity_type_id IN (SELECT id FROM activity_types WHERE rncp_title_id = ?)'; $params[] = $rncpId; }
     if ($formationId)   { $where[] = 'q.formation_id = ?';        $params[] = $formationId; }
     if ($moduleId)      { $where[] = 'q.module_id = ?';           $params[] = $moduleId; }
     if ($atId)          { $where[] = 'q.activity_type_id = ?';    $params[] = $atId; }
     if ($compId)        { $where[] = 'q.competency_id = ?';       $params[] = $compId; }
+    if ($seqId)         { $where[] = 'q.module_id IN (SELECT id FROM modules WHERE sequence_id = ?)'; $params[] = $seqId; }
 
     $ws = implode(' AND ', $where);
 
@@ -101,8 +104,8 @@ if ($section === 'quiz') {
     // Données filtres pédagogiques
     $filterRncpsStmt = $pdo->prepare("
         SELECT DISTINCT rt.id, rt.rncp_code, rt.title FROM rncp_titles rt
-        JOIN formations f ON f.rncp_title_id = rt.id
-        JOIN quizzes q ON q.formation_id = f.id
+        JOIN activity_types at ON at.rncp_title_id = rt.id
+        JOIN quizzes q ON q.activity_type_id = at.id
         ORDER BY rt.rncp_code
     ");
     $filterRncpsStmt->execute();
@@ -118,6 +121,11 @@ if ($section === 'quiz') {
     if ($formationId) {
         $s = $pdo->prepare("SELECT DISTINCT m.id, m.title FROM modules m JOIN quizzes q ON q.module_id = m.id WHERE q.formation_id = ? ORDER BY m.order_num, m.title");
         $s->execute([$formationId]); $filterModules = $s->fetchAll();
+    }
+
+    if ($compId) {
+        $s = $pdo->prepare("SELECT id, title FROM sequences WHERE competency_id = ? ORDER BY order_num, title");
+        $s->execute([$compId]); $filterSeqs = $s->fetchAll();
     }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -226,8 +234,9 @@ if ($formationId) { foreach ($filterFormations as $f) { if ($f['id']==$formation
 if ($moduleId && $filterModules) { foreach ($filterModules as $m) { if ($m['id']==$moduleId) { $activeFilters['module_id']=mb_substr($m['title'],0,28); break; } } }
 if ($atId && $filterATs) { foreach ($filterATs as $a) { if ($a['id']==$atId) { $activeFilters['at_id']=$a['code'].' — '.mb_substr($a['title'],0,22); break; } } }
 if ($compId && $filterComps) { foreach ($filterComps as $c) { if ($c['id']==$compId) { $activeFilters['competency_id']=$c['code'].' — '.mb_substr($c['title'],0,22); break; } } }
+if ($seqId && !empty($filterSeqs)) { foreach ($filterSeqs as $s) { if ((int)$s['id']==$seqId) { $activeFilters['seq_id']=mb_substr($s['title'],0,28); break; } } }
 
-$hasFilters = $search || $rncpId || $formationId || $moduleId || $atId || $compId
+$hasFilters = $search || $rncpId || $formationId || $moduleId || $atId || $compId || $seqId
               || ($section==='quiz' ? ($quizId || $reviewStatus) : ($fileType || $subStatus));
 
 $typeIconsCS = [
@@ -241,7 +250,7 @@ $typeIconsCS = [
 function evalFilterRemoveUrl(string $removeKey): string {
     $params = $_GET;
     unset($params[$removeKey], $params['page']);
-    $cascade = ['rncp_id'=>['formation_id','module_id','at_id','competency_id'],'formation_id'=>['module_id','at_id','competency_id'],'at_id'=>['competency_id']];
+    $cascade = ['rncp_id'=>['formation_id','module_id','at_id','competency_id','seq_id'],'formation_id'=>['module_id','at_id','competency_id','seq_id'],'at_id'=>['competency_id','seq_id'],'competency_id'=>['seq_id']];
     foreach ($cascade[$removeKey] ?? [] as $child) unset($params[$child]);
     return url('teacher/evaluations/index.php?' . http_build_query($params));
 }
@@ -383,7 +392,7 @@ renderTopbar('Corrections & Résultats', [['Enseignant', url('teacher/index.php'
             <select name="rncp_id" class="form-control" style="font-size:12px" onchange="cascadeSubmit('rncp_id')">
               <option value="">— Tous —</option>
               <?php foreach ($filterRncps as $r): ?>
-              <option value="<?= $r['id'] ?>" <?= $rncpId==$r['id']?'selected':'' ?>><?= e($r['rncp_code']) ?> — <?= e(mb_substr($r['title'],0,28)) ?></option>
+              <option value="<?= $r['id'] ?>" <?= $rncpId==$r['id']?'selected':'' ?>><?= e($r['rncp_code']) ?> — <?= e($r['title']) ?></option>
               <?php endforeach; ?>
             </select>
           </div>
@@ -438,6 +447,20 @@ renderTopbar('Corrections & Résultats', [['Enseignant', url('teacher/index.php'
               <option value="">— Toutes —</option>
               <?php foreach ($filterComps as $c): ?>
               <option value="<?= $c['id'] ?>" <?= $compId==$c['id']?'selected':'' ?>><?= e($c['code']) ?> — <?= e(mb_substr($c['title'],0,28)) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <?php endif; ?>
+
+          <?php if ($compId && $section === 'quiz' && !empty($filterSeqs)): ?>
+          <div style="min-width:160px;flex:1">
+            <label style="font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);display:block;margin-bottom:4px">
+              <i class="fas fa-list-ol" style="color:#10b981;margin-right:4px"></i>Séquence
+            </label>
+            <select name="seq_id" class="form-control" style="font-size:12px" onchange="cascadeSubmit('seq_id')">
+              <option value="">— Toutes —</option>
+              <?php foreach ($filterSeqs as $s): ?>
+              <option value="<?= $s['id'] ?>" <?= $seqId==$s['id']?'selected':'' ?>><?= e(mb_substr($s['title'],0,35)) ?></option>
               <?php endforeach; ?>
             </select>
           </div>

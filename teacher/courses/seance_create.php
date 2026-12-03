@@ -1,4 +1,24 @@
 <?php
+// Toute exception non catchée produit une sortie vide → LiteSpeed retourne 403.
+// Ce handler garantit une redirection explicite plutôt qu'un silence mortel.
+set_exception_handler(function(Throwable $_e) {
+    if (!headers_sent()) {
+        http_response_code(302);
+        header('Location: /teacher/courses/index.php?err=crash');
+    }
+    exit;
+});
+register_shutdown_function(function() {
+    $err = error_get_last();
+    if ($err && in_array($err['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+        if (!headers_sent()) {
+            http_response_code(302);
+            header('Location: /teacher/courses/index.php?err=crash');
+        }
+        exit;
+    }
+});
+
 require_once dirname(dirname(__DIR__)) . '/config/config.php';
 require_once dirname(dirname(__DIR__)) . '/includes/layout.php';
 requireTeacher();
@@ -41,7 +61,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $formationId  = (int)($_POST['formation_id']   ?? 0) ?: null;
     $contentType  = $_POST['content_type'] ?? 'text';
     $contentUrl   = trim($_POST['content_url'] ?? '');
-    $contentBody  = sanitizeRichHtml(trim($_POST['content_body'] ?? ''));
+    $rawBody      = $_POST['content_body'] ?? '';
+    if ($rawBody !== '') { $decoded = base64_decode($rawBody, true); if ($decoded !== false) $rawBody = $decoded; }
+    $contentBody  = sanitizeRichHtml(trim($rawBody));
     $xpReward     = (int)($_POST['xp_reward'] ?? 10);
     $isMandatory  = isset($_POST['is_mandatory']) ? 1 : 0;
     $isPreview    = isset($_POST['is_preview']) ? 1 : 0;
@@ -184,6 +206,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             setFlash('success', 'Séance créée avec succès.');
         }
 
+        $_SESSION['seance_last_seq_id'] = $seqId;
+
         // Type "quiz" : construire les questions juste après — seulement si aucun quiz n'existe encore
         if ($contentType === 'quiz') {
             $hasQuiz = $pdo->prepare("SELECT id FROM quizzes WHERE module_id = ?");
@@ -226,7 +250,7 @@ $allFormations = $pdo->query("
 ")->fetchAll();
 
 // Valeurs pré-remplies (mode édition ou ?seq_id=X depuis index)
-$preSeqId  = $seance ? (int)$seance['sequence_id'] : (int)($_GET['seq_id'] ?? 0);
+$preSeqId  = $seance ? (int)$seance['sequence_id'] : (int)($_GET['seq_id'] ?? $_SESSION['seance_last_seq_id'] ?? 0);
 $preCompId = $seance ? (int)$seance['seq_comp_id'] : 0;
 if (!$preCompId && $preSeqId) {
     foreach ($allSeq as $sq) { if ($sq['id'] == $preSeqId) { $preCompId = (int)$sq['competency_id']; break; } }
@@ -734,6 +758,39 @@ var SEANCES_PER_SEQ = <?= json_encode($seancesPerSeq, JSON_UNESCAPED_UNICODE) ?>
   if (initSeq)  { seqSel.value  = initSeq;  onSeqChange(); }
 })();
 
+// ── Mémoire du filtre cascade (localStorage, par utilisateur) ─────────────
+var _ck = 'lmsCascadeFilter_<?= $userId ?>';
+function _cascadeSave() {
+  try { localStorage.setItem(_ck, JSON.stringify({
+    r: document.getElementById('filter-rncp').value,
+    a: document.getElementById('filter-at').value,
+    c: document.getElementById('filter-comp').value,
+    s: document.getElementById('filter-seq').value
+  })); } catch (_) {}
+}
+(function() {
+  <?php if ($preRncpId || $preAtId || $preCompId || $preSeqId): ?>return;<?php endif; ?>
+  try {
+    var v = JSON.parse(localStorage.getItem(_ck) || 'null');
+    if (!v || (!v.r && !v.a && !v.c && !v.s)) return;
+    var rn = document.getElementById('filter-rncp');
+    var at = document.getElementById('filter-at');
+    var co = document.getElementById('filter-comp');
+    var sq = document.getElementById('filter-seq');
+    if (v.r) rn.value = v.r;
+    if (v.a) at.value = v.a;
+    if (v.c) co.value = v.c;
+    if (v.s) sq.value = v.s;
+    if (v.r)      rn.dispatchEvent(new Event('change'));
+    else if (v.a) at.dispatchEvent(new Event('change'));
+    else if (v.c) co.dispatchEvent(new Event('change'));
+    else if (v.s) sq.dispatchEvent(new Event('change'));
+  } catch (_) {}
+})();
+['filter-rncp','filter-at','filter-comp','filter-seq'].forEach(function(id) {
+  document.getElementById(id).addEventListener('change', _cascadeSave);
+});
+
 function switchSeqMode(mode) {
   var existingPanel = document.getElementById('seq-existing-panel');
   var newPanel      = document.getElementById('seq-new-panel');
@@ -1043,7 +1100,7 @@ function removeResource(idx) {
 }
 
 document.getElementById('seance-form').addEventListener('submit', () => {
-  if (editor) hidden.value = editor.innerHTML;
+  if (editor) hidden.value = btoa(unescape(encodeURIComponent(editor.innerHTML)));
 });
 </script>
 <?php renderFooter(); ?>
