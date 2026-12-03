@@ -3,6 +3,12 @@
 # Compatible Apache (Hostinger)
 # ============================================================
 
+# WAF désactivé temporairement (IP bloquée par ModSecurity)
+# À re-activer une fois l'IP débloquée via hPanel Hostinger
+<IfModule mod_security2.c>
+  SecRuleEngine Off
+</IfModule>
+
 Options -Indexes
 ServerSignature Off
 
